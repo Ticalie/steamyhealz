@@ -29,6 +29,8 @@ jobs:
         with:
           name: SteamyHealz
           path: .release/*.zip
+          include-hidden-files: true
+          if-no-files-found: error
 
   release:
     if: github.ref_type == 'tag'
