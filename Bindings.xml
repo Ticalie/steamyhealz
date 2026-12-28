@@ -1,0 +1,6 @@
+<Bindings>
+	<!-- Opens the Practice window: bind it to a pad button. -->
+	<Binding name="STEAMYHEALZ_TOGGLE" header="STEAMYHEALZ">
+		SteamyHealz_Toggle()
+	</Binding>
+</Bindings>

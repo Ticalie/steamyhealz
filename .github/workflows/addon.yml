@@ -1,0 +1,58 @@
+name: Addon
+
+# Every push runs the tests and builds the zip. A version tag also uploads it to
+# CurseForge: v0.12.0-beta as a beta, v1.0.0 as a normal release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq luajit
+      - run: sh tests/run.sh
+      - name: Build the zip, upload nothing
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2
+        with:
+          args: -d
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SteamyHealz
+          path: .release/*.zip
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release beside the CurseForge one
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag, the project ID and the token
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          version=$(sed -n 's/^## Version: *//p' SteamyHealz.toc | tr -d '\r')
+          case "$GITHUB_REF_NAME" in
+            "v$version"|"v$version-beta"|"v$version-alpha") ;;
+            *) echo "Tag $GITHUB_REF_NAME does not match version $version in SteamyHealz.toc"; exit 1 ;;
+          esac
+          grep -q '^## X-Curse-Project-ID: *[0-9]' SteamyHealz.toc || { echo "SteamyHealz.toc has no X-Curse-Project-ID"; exit 1; }
+          [ -n "$CF_API_KEY" ] || { echo "The secret CF_API_KEY is not set"; exit 1; }
+      - uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

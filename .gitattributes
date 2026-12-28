@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.tga binary
+*.png binary
+# Third-party libraries keep the line endings they came with.
+Libs/** -text

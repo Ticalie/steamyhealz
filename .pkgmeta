@@ -1,0 +1,12 @@
+package-as: SteamyHealz
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - docs
+  - tests
+  - CLAUDE.md
+  - CONTEXT.md
+  - README.md
