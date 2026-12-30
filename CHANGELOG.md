@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1
+
+- Ready for WoW Forever 1.60.2: with Auto in dungeons on, an open game window keeps the D-pad there too
+
 ## 0.13.0
 
 Your own spells on the buttons, and three more classes.

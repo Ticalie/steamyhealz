@@ -222,6 +222,12 @@ local function play(class, old)
   assert(layer.PADDUP=="SteamyHealz_Pickup" and layer.PAD1=="SteamyHealz_CastA" and layer["SHIFT-PAD1"]=="GAME_PAD1")
   hold(true); assert(not layer.PADDUP and layer.PADFORWARD,"holding gives the normal buttons"); hold(false); assert(layer.PADDUP)
   core=false; run(1); assert(not layer.PADDUP,"an open window keeps the D-pad")
+  -- 1.60.2 tells it another way; without that, the window that has the pad does
+  do local was=GamepadSharedUtility; GamepadSharedUtility={}
+   local function sees(what) core=true; run(1); assert(layer.PADDUP,what); core=false; run(1); assert(not layer.PADDUP,what..": an open window keeps the D-pad") end
+   import=function(n) assert(n=="Blizzard_GamepadInputStack"); return {IsOnlyCoreBindingSetActive=function() return core end} end; sees"1.60.2"
+   import=nil; GamepadMode={FrameControlsManager=setmetatable({},{__index=function(_,k) if k=="isUIFocused" then return not core end end})}; sees"no import"
+   GamepadMode=nil; GamepadSharedUtility=was; run(1) end
   ev.scr.OnEvent(ev,"PLAYER_REGEN_DISABLED"); fight=true
   assert(layer.PADDUP=="SteamyHealz_Pickup","ready as a fight starts"); run(1)
   fight=false; core=true; run(1); assert(layer.PADDUP); hold(true); dungeon=false; run(1)

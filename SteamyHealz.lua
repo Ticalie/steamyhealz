@@ -489,11 +489,20 @@ local holdButton
 local function inDungeonGroup()
   return select(2, IsInInstance()) == "party" and IsInGroup() and true or false
 end
+--- Whether only the game's own HUD buttons are bound. Each game version keeps this
+--- somewhere else: 1.60.1 in a global, 1.60.2 behind `import`.
+local function onlyHudBound()
+  local old = GamepadSharedUtility and GamepadSharedUtility.InputBindingManager
+  if old then return old:IsOnlyCoreBindingSetActive() end
+  local ok, new = pcall(function() return import("Blizzard_GamepadInputStack").IsOnlyCoreBindingSetActive end)
+  if ok and new then return new() end
+  local windows = GamepadMode and GamepadMode.FrameControlsManager
+  return not (windows and windows.isUIFocused)
+end
 --- False while a window has the D-pad and A/B (Gamepad UI): those stay the window's.
 local function noWindowOpen()
-  local m = GamepadSharedUtility and GamepadSharedUtility.InputBindingManager
-  if not (m and InputUtil and InputUtil.IsGamepadUIEnabled()) then return true end
-  local ok, core = pcall(m.IsOnlyCoreBindingSetActive, m)
+  if not (InputUtil and InputUtil.IsGamepadUIEnabled()) then return true end
+  local ok, core = pcall(onlyHudBound)
   return not ok or core and true or false
 end
 local function wantAuto()

@@ -1,10 +1,10 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: Steamy Healz
 ## IconTexture: Interface\AddOns\SteamyHealz\Media\logo
 ## Category: Healer
 ## Notes: Dungeon healing for priests, paladins, shamans and druids on a gamepad, made for the Steam Deck. Hold one button and your pad heals.
 ## Author: Ticalie
-## Version: 0.13.0
+## Version: 0.13.1
 ## SavedVariables: SteamyHealzDB
 ## SavedVariablesPerCharacter: SteamyHealzCharDB
 ## X-License: MIT
