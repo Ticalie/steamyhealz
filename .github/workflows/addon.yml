@@ -36,6 +36,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs: test
     runs-on: ubuntu-latest
+    environment: release # waits for approval, and holds CF_API_KEY
     permissions:
       contents: write # the GitHub release beside the CurseForge one
     steps:
