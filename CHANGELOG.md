@@ -10,6 +10,7 @@ Your own spells on the buttons, and three more classes.
 - The colour on a player's bar is the size of the heal, the letter is the button you put it on
 - Poison and Curse get a mark too, when a button of yours removes them
 - Countdowns for every heal over time on your buttons, and a Ready check for each class's own buffs
+- A new logo: a Steam Deck breathing out a heart of steam
 - Each character is asked once whether it heals, and has its own settings. The ones you had are copied
 
 ## 0.12.0

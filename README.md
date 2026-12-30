@@ -1,6 +1,6 @@
 # Steamy Healz
 
-<img src="docs/brand/logo-400.png" width="128" alt="A steaming copper kettle with a heart">
+<img src="docs/brand/logo-400.png" width="128" alt="A Steam Deck breathing out a heart of steam">
 
 Dungeon healing for **priests, paladins, shamans and druids** on a **gamepad**, for World of Warcraft: Forever. Made on a Steam Deck.
 
