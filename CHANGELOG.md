@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.0
+
+Your own spells on the buttons, and three more classes.
+
+- Paladins, shamans and druids can use Steamy Healz too
+- Buttons, a new window in Settings: choose what A, X, B, Y, L1, L3 and View cast, always the highest rank or one exact rank, or leave a button to the game
+- A recommended setup for your class and level. When you learn something better it is offered, and buttons you chose yourself stay as they are
+- The colour on a player's bar is the size of the heal, the letter is the button you put it on
+- Poison and Curse get a mark too, when a button of yours removes them
+- Countdowns for every heal over time on your buttons, and a Ready check for each class's own buffs
+- Each character is asked once whether it heals, and has its own settings. The ones you had are copied
+
 ## 0.12.0
 
 First version as Steamy Healz. It was called Going Graceful and needed Going Goblin; now it needs no other addon.

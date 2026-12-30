@@ -24,7 +24,7 @@ local function holdItem()
     kind = "pick",
     label = "Hold button",
     note = problem and Style.HEX.warn .. problem .. "|r"
-      or "While you hold it, the D-pad picks a player and A, X, B, Y and L1 heal them; L3 and View take off Magic and Disease. It works in fights too.",
+      or "While you hold it, the D-pad picks a player and your other buttons cast on them. It works in fights too.",
     options = options,
     get = function() return ns.db.hold end,
     set = function(key)
@@ -55,6 +55,17 @@ end
 function Windows.Items()
   return {
     holdItem(),
+    {
+      kind = "action",
+      label = "Buttons",
+      note = #ns.Offer() > 0 and Style.HEX.warn .. "A better setup is ready for you.|r"
+        or "Choose which spell each button casts, or use the recommended ones.",
+      button = "Change",
+      run = function()
+        Windows.HideSettings()
+        Windows.ShowButtons()
+      end,
+    },
     tankItem(),
     {
       kind = "check",
@@ -96,6 +107,13 @@ function Windows.Items()
         Windows.HideSettings()
         ns.Report.Show()
       end,
+    },
+    {
+      kind = "action",
+      label = "Not healing on this character?",
+      note = "Turns Steamy Healz off here only, and the game's interface reloads. Type /steamy to turn it on again.",
+      button = "Turn off",
+      run = function() ns.SetHealer(false) end,
     },
   }
 end

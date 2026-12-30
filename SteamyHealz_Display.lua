@@ -16,11 +16,13 @@ Display.COLOR = {
   small = { 0.13, 0.60, 0.30 }, medium = { 0.18, 0.44, 0.88 }, big = { 0.84, 0.18, 0.16 },
 }
 Display.REST = { 0.25, 0.29, 0.27 }
-Display.LETTER = { small = "A", medium = "X", big = "B", renew = "Y" }
 
--- What a priest can take off a player: the game's name for it and our colour.
+-- What can be taken off a player: the game's name for it and our colour. The
+-- first covers the next when a player has more than one.
 local DISPEL = {
   { key = "magic", type = "Magic", color = { 0.55, 0.20, 0.80 } },
+  { key = "curse", type = "Curse", color = { 0.62, 0.14, 0.42 } },
+  { key = "poison", type = "Poison", color = { 0.04, 0.42, 0.40 } },
   { key = "disease", type = "Disease", color = { 0.50, 0.36, 0.08 } },
 }
 
@@ -28,14 +30,15 @@ local BOX_W, BOX_H = 156, 40
 local PLACE = {
   up = { 0, 46 }, down = { 0, -46 }, left = { -164, 0 }, right = { 164, 0 }, self = { 0, 0 },
 }
+-- The Casting buttons, placed like the pad's.
 local HEALS = {
-  { key = "renew", text = "Renew", x = 0, y = 63 },
-  { key = "medium", text = "Medium", x = -51, y = 21 },
-  { key = "big", text = "Big", x = 51, y = 21 },
-  { key = "small", text = "Small", x = 0, y = -21 },
-  { key = "shield", text = "Shield", x = 0, y = -63 },
-  { key = "magic", text = "Magic", x = -51, y = -105 },
-  { key = "disease", text = "Disease", x = 51, y = -105 },
+  { key = "Y", x = 0, y = 63 },
+  { key = "X", x = -51, y = 21 },
+  { key = "B", x = 51, y = 21 },
+  { key = "A", x = 0, y = -21 },
+  { key = "L1", x = 0, y = -63 },
+  { key = "L3", x = -51, y = -105 },
+  { key = "View", x = 51, y = -105 },
 }
 -- The two parts a player can place and size, and their sizes at 100%.
 local PARTS = { players = { 484, 210 }, heals = { 200, 250 } }
@@ -44,18 +47,31 @@ local GAP = 22
 local Style, db, root
 local parts = {}
 
--- The Deck's and Xbox's letters; the game's own names for the buttons are 1 to 4.
-local function glyph(parent, key, side)
-  local letter = Display.LETTER[key]
-  local atlas = "Gamepad_Ltr_" .. letter .. "_64"
-  if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
-    local g = parent:CreateTexture(nil, "OVERLAY")
-    g:SetAtlas(atlas)
-    g:SetSize(side, side)
-    return g
+-- A button's sign: the Deck's and Xbox's letters as the game draws them (its own
+-- names for the buttons are 1 to 4), and plain text for the other buttons.
+local function glyph(parent, side)
+  local g = { image = parent:CreateTexture(nil, "OVERLAY"),
+    text = parent:CreateFontString(nil, "OVERLAY", side > 30 and "GameFontHighlightHuge" or "GameFontHighlightLarge") }
+  g.image:SetSize(side, side)
+  g.shown = g.text
+  function g:SetPoint(...)
+    self.image:SetPoint(...)
+    self.text:SetPoint(...)
   end
-  local g = parent:CreateFontString(nil, "OVERLAY", side > 30 and "GameFontHighlightHuge" or "GameFontHighlightLarge")
-  g:SetText(letter)
+  --- @param label string "A", or "L1"
+  function g:SetButton(label)
+    if self.label == label then return end
+    self.label = label
+    local atlas = #label == 1 and "Gamepad_Ltr_" .. label .. "_64"
+    local drawn = atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
+    if drawn then self.image:SetAtlas(atlas) end
+    self.text:SetText(label)
+    self.shown = drawn and self.image or self.text
+    self.image:SetShown(self.shown == self.image)
+    self.text:SetShown(self.shown == self.text)
+  end
+  --- The values may be hidden (secret).
+  function g:SetVertexColor(...) self.shown:SetVertexColor(...) end
   return g
 end
 
@@ -85,7 +101,8 @@ end
 -- that type, and never tells us. Everything on the button is made up front; in a
 -- fight we may not touch it.
 local function makeMarks(f)
-  f.markTexts, f.madeUp = { magic = {}, disease = {} }, {}
+  f.markTexts, f.madeUp = {}, {}
+  for _, d in ipairs(DISPEL) do f.markTexts[d.key] = {} end
   f.real = CreateFrame("Frame", nil, f.top)
   f.real:SetAllPoints()
   for _, d in ipairs(DISPEL) do -- for Practice, where nothing is hidden
@@ -103,7 +120,7 @@ local function makeMarks(f)
         candidateFilters = { includeDispelTypes = { [d.type] = true } },
         initializeFrame = function(b)
           fillMark(b, f, d)
-          b:SetFrameLevel(f.top:GetFrameLevel() + 4 - i) -- Magic over Disease
+          b:SetFrameLevel(f.top:GetFrameLevel() + #DISPEL + 1 - i)
           pcall(b.EnableMouse, b, false)
           made = true
         end,
@@ -113,13 +130,13 @@ local function makeMarks(f)
     f.auras = c
   end)
   if not ok then Display.markError = err end
-  --- Outside a fight only. known: { magic = spell ID, disease = spell ID }, labels: key -> "L3"
-  function f:SetDispels(unit, known, labels)
+  --- Outside a fight only. labels: kind -> "L3", only the kinds a button takes off
+  function f:SetDispels(unit, labels)
     for key, texts in pairs(self.markTexts) do
-      for _, text in ipairs(texts) do text:SetText(labels[key]) end
+      for _, text in ipairs(texts) do text:SetText(labels[key] or "") end
     end
     if not self.auras then return end
-    for _, d in ipairs(DISPEL) do self.auras:SetAuraSlotEnabled(d.key, known[d.key] ~= nil) end
+    for _, d in ipairs(DISPEL) do self.auras:SetAuraSlotEnabled(d.key, labels[d.key] ~= nil) end
     self.auras:SetUnit(unit)
     self.auras:UpdateAllAuras() -- someone else may have this unit now
   end
@@ -146,12 +163,21 @@ local function makeBox(slot)
   f.name:SetWidth(80)
   f.name:SetJustifyH("LEFT")
   f.name:SetWordWrap(false)
-  f.renew = f.top:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.renew:SetPoint("BOTTOMLEFT", 38, 3)
-  f.renew:SetTextColor(0.65, 1, 0.75)
-  f.shield = f.top:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.shield:SetPoint("BOTTOMLEFT", 76, 3)
-  f.shield:SetTextColor(1, 0.82, 0.3)
+  -- What runs on this player: at most two, side by side.
+  f.timers = {}
+  for i = 1, 2 do
+    local t = f.top:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    if i == 1 then t:SetPoint("BOTTOMLEFT", 38, 3) else t:SetPoint("LEFT", f.timers[1], "RIGHT", 7, 0) end
+    f.timers[i] = t
+  end
+  --- @param list table { { text, shield } }; a shield's wait has its own colour
+  function f:SetTimers(list)
+    for i, t in ipairs(self.timers) do
+      local e = list[i]
+      t:SetText(e and e.text or "")
+      if e and e.shield then t:SetTextColor(1, 0.82, 0.3) else t:SetTextColor(0.65, 1, 0.75) end
+    end
+  end
   makeMarks(f)
   f.class = f.top:CreateTexture(nil, "ARTWORK")
   f.class:SetSize(28, 28)
@@ -175,7 +201,7 @@ local function makeBox(slot)
   end
   f.glyphs = {}
   for _, size in ipairs(SIZES) do
-    local g = glyph(f.top, size, 34)
+    local g = glyph(f.top, 34)
     g:SetPoint("RIGHT", -3, 0)
     g:SetVertexColor(1, 1, 1, 0)
     f.glyphs[size] = g
@@ -237,24 +263,27 @@ local function makeHeal(parent, e)
   local inner = Style.Rect(f, Style.C.card, "ARTWORK")
   inner:SetPoint("TOPLEFT", 3, -3)
   inner:SetPoint("BOTTOMRIGHT", -3, 3)
-  local color = Display.COLOR[e.key]
-  if color then
-    local line = Style.Rect(f, color, "ARTWORK", 1)
-    line:SetPoint("BOTTOMLEFT", 3, 3)
-    line:SetPoint("BOTTOMRIGHT", -3, 3)
-    line:SetHeight(3)
-  end
-  if Display.LETTER[e.key] then
-    f.button = glyph(f, e.key, 26)
-  else
-    f.button = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    f.button:SetTextColor(1, 0.82, 0.3)
-  end
+  f.line = f:CreateTexture(nil, "ARTWORK", nil, 1)
+  f.line:SetPoint("BOTTOMLEFT", 3, 3)
+  f.line:SetPoint("BOTTOMRIGHT", -3, 3)
+  f.line:SetHeight(3)
+  f.button = glyph(f, 26)
   f.button:SetPoint("LEFT", 6, 0)
   f.label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.label:SetPoint("LEFT", 36, 0)
-  f.label:SetText(e.text)
-  f.text = e.text
+  f.label:SetPoint("RIGHT", -4, 0)
+  f.label:SetWidth(58)
+  f.label:SetJustifyH("LEFT")
+  f.label:SetWordWrap(false)
+  --- @param label string the button to press; `text` what it casts; `size` of a Sized heal
+  function f:SetSpell(label, text, size)
+    self.button:SetButton(label)
+    if #label > 1 then self.button:SetVertexColor(1, 0.82, 0.3) end
+    self.label:SetWidth(#label > 2 and 46 or 58)
+    self.text = text
+    local color = size and Display.COLOR[size]
+    if color then self.line:SetColorTexture(color[1], color[2], color[3], 1) end
+    self.line:SetShown(color ~= nil)
+  end
   f.cooldown = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
   f.cooldown:SetPoint("TOPLEFT", 1, -1)
   f.cooldown:SetPoint("BOTTOMRIGHT", -1, 1)

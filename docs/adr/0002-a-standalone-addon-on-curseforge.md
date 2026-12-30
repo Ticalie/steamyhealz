@@ -8,7 +8,7 @@ Date: 2026-12-28
 Going Graceful leaves Going Goblin and becomes Steamy Healz, an addon that needs no other.
 
 - **Its own public repo, under MIT.** No website, server or syncer: CurseForge delivers the addon and GitHub takes the bug reports.
-- **Priests only at first.** Other healing classes may come later; the addon is not built around that yet.
+- **Priests only at first** (replaced by ADR 0003). Other healing classes may come later; the addon is not built around that yet.
 - **Its own look** (steam, brass and copper) and its own Settings window, in place of the Core's. The colours of the heal sizes stay.
 - **The log stays on the player's computer.** A problem reaches us only when the player copies the report into an issue, so no names of players go into the log.
 - **A version tag releases it:** GitHub Actions runs the tests and uploads to CurseForge. The first is a beta; 1.0.0 comes when it has held up in real dungeons.

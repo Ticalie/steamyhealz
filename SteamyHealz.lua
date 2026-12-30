@@ -1,17 +1,17 @@
 local ADDON, ns = ...
-local Rules = ns.Rules
+local Rules, Spells = ns.Rules, ns.Spells
 
--- Steamy Healz: a held button makes the pad heal. Priests only. What it notices
--- on the way goes into its own log, for the report (SteamyHealz_Report.lua).
+-- Steamy Healz: a held button makes the pad heal, for the classes that can. What
+-- it notices on the way goes into its own log, for the report (SteamyHealz_Report.lua).
 
 -- Every binding and secure attribute is set outside combat and never changes in
 -- it. Hidden (secret) values only ever go straight into widgets.
 
 local SIZES = { "small", "medium", "big" }
-local COLOR, GREY, LETTER = ns.Display.COLOR, ns.Display.REST, ns.Display.LETTER
-local KEY = { small = "PAD1", medium = "PAD3", big = "PAD2", renew = "PAD4", shield = "PADLSHOULDER",
-  magic = "PADLSTICK", disease = "PADBACK" }
-local DISPELS = { "magic", "disease" }
+local SIZE_NAME = { small = "Small", medium = "Medium", big = "Big" }
+local COLOR, GREY = ns.Display.COLOR, ns.Display.REST
+local SLOTS = Spells.SLOTS
+local KEY = { A = "PAD1", X = "PAD3", B = "PAD2", Y = "PAD4", L1 = "PADLSHOULDER", L3 = "PADLSTICK", View = "PADBACK" }
 local PICK = {
   { slot = "up", key = "PADDUP" },
   { slot = "right", key = "PADDRIGHT" },
@@ -25,26 +25,26 @@ local HOLDS = {
   { key = "PADLSHOULDER", label = "L1" }, { key = "PADRSHOULDER", label = "R1" },
   { key = "PADLSTICK", label = "L3" }, { key = "PADRSTICK", label = "R3" },
 }
-local SPARE = "PADRSTICK" -- takes over from yourself (R1) or Shield (L1) when that is held
+local SPARE = "PADRSTICK" -- takes over from R1, L1 or L3 when that is held
 -- Never the hold button: they heal, open the window, or are modifiers (the game
 -- turns L2 and R2 into Shift and Ctrl, so a binding on them never fires).
 local NOT_HOLD = { PAD1 = true, PAD2 = true, PAD3 = true, PAD4 = true, PADDUP = true, PADDDOWN = true,
   PADDLEFT = true, PADDRIGHT = true, PADFORWARD = true, PADBACK = true, PADLTRIGGER = true, PADRTRIGGER = true, LALT = true, RALT = true, LSHIFT = true, RSHIFT = true,
   LCTRL = true, RCTRL = true, LMETA = true, RMETA = true, ENTER = true, UNKNOWN = true }
--- A spell ID per heal, only to get its name in the client's language; every rank
--- is checked against what the character knows.
-local HEAL_IDS = { 2050, 2052, 2053, 2054, 2055, 6063, 6064, 2060, 10963, 10964, 10965, 25314,
-  2061, 9472, 9473, 9474, 10915, 10916, 10917 }
-local HEAL_NAMES = { 2050, 2054, 2060, 2061 }
-local ENGLISH = { ["Lesser Heal"] = true, ["Heal"] = true, ["Greater Heal"] = true, ["Flash Heal"] = true }
-
 local db
 local C = {} -- counters for the result lines
 local classOf = {} -- slot -> "WARRIOR"
 local unitOf = { self = "player" }
 local buttons, limits, curves, maxSeen = {}, {}, {}, {}
 local lastMax = {} -- name -> max health, for when the game hides it
-local sizes, spellIDs = nil, {}
+local class -- "PRIEST"
+local known = {} -- a spell's first ID -> the ranks this character has, lowest first
+local slots, sizes = {}, nil -- what each button casts (Spells.Resolve)
+local spellIDs = {} -- button -> spell ID
+local removes = {} -- kind of debuff -> button
+local bookSays -- the known spells as one text, to notice a change
+local textsFrom -- when we began to wait for the spells' texts
+local offered = 0 -- how many buttons the Recommended setup would change
 local selected
 local dirty = true
 local manaFrom
@@ -52,16 +52,14 @@ local display -- the Healing display
 local sim, simCurves, simSpells, simNote = nil, {}, nil, nil
 local startSim, stopSim
 local demo = false -- the display is being moved: a made-up group that stands still
-local knows = {} -- the buffs the Ready check looks for: fortitude, innerFire
+local ready = {} -- the buffs the Ready check looks for: each, you
 local held = false -- the hold button is down
 local autoOn -- the healing buttons are there without holding
 
--- When Renew ends on a player, and when they can be shielded again (Weakened
--- Soul). Kept on our own clock from the casts: a fight hides buffs from addons.
-local ends = {} -- slot -> { renew = time, shield = time }
+-- When a heal over time ends on a player, and when they can be shielded again
+-- (Weakened Soul). Kept on our own clock from the casts: a fight hides buffs.
+local ends = {} -- player's slot -> { spell's first ID -> time }
 local sentTo -- the slot the last cast went to
-local LASTS = { renew = 15, shield = 15 }
-local WEAKENED_SOUL = 6788
 
 local function fighting() return InCombatLockdown() and true or false end
 local function readable(v)
@@ -85,7 +83,7 @@ local function problem(key, err)
 end
 
 -- Spells ----------------------------------------------------------------------
-local function known(id)
+local function has(id)
   if C_SpellBook and C_SpellBook.IsSpellKnown then
     local ok, yes = pcall(C_SpellBook.IsSpellKnown, id)
     return ok and yes
@@ -110,53 +108,113 @@ local function bookSpells()
   return out
 end
 
-local function readSpells()
-  local names, heals, seen = {}, {}, {}
-  for name in pairs(ENGLISH) do names[name] = true end
-  for _, id in ipairs(HEAL_NAMES) do
-    local n = C_Spell.GetSpellName(id)
-    if n then names[n] = true end
-  end
-  local function take(id, name, rank)
-    if seen[id] or not names[name or ""] then return end
-    seen[id] = true
-    local text = C_Spell.GetSpellDescription(id)
-    if (not text or text == "") and C_Spell.RequestLoadSpellData then C_Spell.RequestLoadSpellData(id) end
-    local costs, info = C_Spell.GetSpellPowerCost(id), C_Spell.GetSpellInfo(id)
-    heals[#heals + 1] = { id = id, name = name, rank = rank or "", amount = Rules.Amount(text),
-      cost = costs and costs[1] and costs[1].cost, text = text, cast = info and info.castTime or nil }
-  end
-  local book = bookSpells()
-  for _, s in ipairs(book) do take(s.id, s.name, s.rank) end
-  for _, id in ipairs(HEAL_IDS) do
-    if known(id) then take(id, C_Spell.GetSpellName(id), C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id)) end
-  end
-  sizes = Rules.Sizes(heals)
-  local renew, shield = C_Spell.GetSpellName(139) or "Renew", C_Spell.GetSpellName(17) or "Power Word: Shield"
-  local fortitude, innerFire = C_Spell.GetSpellName(1243), C_Spell.GetSpellName(588)
-  knows = {}
-  for _, s in ipairs(book) do
-    if fortitude and s.name == fortitude then
-      knows.fortitude = { fortitude, C_Spell.GetSpellName(21562) } -- or the Prayer
+local function readRank(id, rank)
+  local text = C_Spell.GetSpellDescription(id)
+  if (not text or text == "") and C_Spell.RequestLoadSpellData then C_Spell.RequestLoadSpellData(id) end
+  local costs, info = C_Spell.GetSpellPowerCost(id), C_Spell.GetSpellInfo(id)
+  return { id = id, rank = rank or "", number = tonumber((rank or ""):match("%d+")) or 0, text = text,
+    amount = Rules.Amount(text), cost = costs and costs[1] and costs[1].cost, cast = info and info.castTime or nil }
+end
+
+--- Which of the class's spells this character has, by name in the client's language.
+local function readKnown()
+  local book, out = bookSpells(), {}
+  for _, e in ipairs(Spells.CLASS[class]) do
+    local ranks, seen = {}, {}
+    local function take(id, rank)
+      if not id or seen[id] then return end
+      seen[id] = true
+      ranks[#ranks + 1] = readRank(id, rank)
     end
-    if innerFire and s.name == innerFire then knows.innerFire = { innerFire } end
-  end
-  spellIDs = {}
-  for _, s in ipairs(book) do -- the last one in the book is the highest rank
-    if s.name == renew or s.name == "Renew" then spellIDs.renew = s.id end
-    if s.name == shield or s.name == "Power Word: Shield" then spellIDs.shield = s.id end
-  end
-  -- What takes a debuff off a player; Abolish Disease, when known, comes later in the list.
-  local removes = { { "magic", 527, "Dispel Magic" }, { "disease", 528, "Cure Disease" }, { "disease", 552, "Abolish Disease" } }
-  for _, r in ipairs(removes) do
-    local name = C_Spell.GetSpellName(r[2])
+    local name = C_Spell.GetSpellName(e.id)
     for _, s in ipairs(book) do
-      if s.name and (s.name == name or s.name == r[3]) then spellIDs[r[1]] = s.id end
+      if s.name and (s.name == name or s.name == e.name) then take(s.id, s.rank) end
+    end
+    -- The spell book may show only the highest rank.
+    for _, id in ipairs(e.ranks or {}) do
+      if not seen[id] and has(id) then take(id, C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id)) end
+    end
+    local order = {}
+    for i, id in ipairs(e.ranks or {}) do order[id] = i end
+    for i, one in ipairs(ranks) do one.place = order[one.id] or one.number > 0 and one.number or i end
+    table.sort(ranks, function(a, b)
+      if a.place ~= b.place then return a.place < b.place end
+      return a.id < b.id
+    end)
+    if #ranks > 0 then out[e.id] = ranks end
+  end
+  return out
+end
+
+--- One text for the known spells: a changed one means a spell or rank was learned.
+local function bookText()
+  local ids = {}
+  for _, ranks in pairs(known) do for _, one in ipairs(ranks) do ids[#ids + 1] = one.id end end
+  table.sort(ids)
+  return table.concat(ids, " ")
+end
+
+--- The recommendation compares amounts, so it waits until every heal's text is
+--- in; after ten seconds the costs have to do.
+--- @return table|nil the known spells to compare
+local function comparable()
+  local missing = false
+  for id, ranks in pairs(known) do
+    if Spells.Find(class, id).kind == "heal" then
+      for _, one in ipairs(ranks) do missing = missing or not one.amount end
     end
   end
-  if sizes then for _, k in ipairs(SIZES) do spellIDs[k] = sizes[k].id end end
-  C.heals = #heals
-  db.heals = heals
+  if not missing then textsFrom = nil return known end
+  textsFrom = textsFrom or GetTime()
+  if GetTime() - textsFrom < 10 then return nil end
+  textsFrom = nil
+  local out = {}
+  for id, ranks in pairs(known) do
+    out[id] = {}
+    for i, one in ipairs(ranks) do out[id][i] = { id = one.id, amount = one.cost or one.id } end
+  end
+  return out
+end
+
+local function countOffer() offered = db.setup and db.recommended and #Spells.Offer(db.setup, db.recommended) or 0 end
+
+--- The first setup is the recommended one. After that a better one is only offered.
+local function recommend()
+  local says = bookText()
+  if says == "" or says == bookSays and db.setup then return end
+  local from = comparable()
+  if not from then return end
+  bookSays = says
+  if db.book == says and db.setup then return countOffer() end
+  db.book, db.recommended = says, Spells.Recommend(class, from)
+  if not db.setup then
+    db.setup = {}
+    for _, slot in ipairs(SLOTS) do db.setup[slot] = Spells.Copy(db.recommended[slot]) end
+    log("recommended setup taken")
+  end
+  countOffer()
+  if offered > 0 then
+    log("better setup offered: %d buttons", offered)
+    ns.Chat("a better setup is ready for you. See Settings, Buttons.")
+  end
+end
+
+local function readSpells()
+  known = readKnown()
+  recommend()
+  slots, sizes = Spells.Resolve(class, db.setup or {}, known)
+  removes, spellIDs = Spells.Removes(slots), {}
+  for slot, s in pairs(slots) do spellIDs[slot] = s.rank.id end
+  ready = {}
+  for part, buff in pairs(Spells.READY[class]) do
+    local names, asked = {}, false
+    for _, id in ipairs(buff.ids) do
+      names[#names + 1] = C_Spell.GetSpellName(id)
+      asked = asked or known[id] ~= nil
+    end
+    for _, id in ipairs(buff.also or {}) do names[#names + 1] = C_Spell.GetSpellName(id) end
+    ready[part] = asked and { label = buff.label, names = names } or nil
+  end
 end
 
 -- Players and colours -----------------------------------------------------------
@@ -281,7 +339,6 @@ local function makeButtons()
   for key in pairs(KEY) do
     local b = makeButton("Cast" .. key)
     b:SetAttribute("type", "spell")
-    b:SetAttribute("unit", "focus")
     b:SetScript("PostClick", function(_, _, down)
       if down then add((fighting() and "press_" or "calm_") .. key) end
     end)
@@ -293,7 +350,8 @@ local function toggleWindow()
   if sim then return stopSim() end
   if display then return ns.Windows.TogglePractice() end
   if ns.Takeover.waiting then return ns.Takeover.Show() end
-  ns.Chat("this addon is for priests, so it is off on this character.")
+  if class and Spells.CLASS[class] then return ns.Windows.AskHealer() end
+  ns.Chat("this addon is for priests, paladins, shamans and druids, so it is off on this character.")
 end
 BINDING_HEADER_STEAMYHEALZ = "Steamy Healz"
 BINDING_NAME_STEAMYHEALZ_TOGGLE = "Practice window"
@@ -335,6 +393,68 @@ function ns.HoldProblem()
   if C.padLost then return "This button switches the game out of gamepad mode. Choose another." end
 end
 local function padFor(key) return key == db.hold and SPARE or key end
+--- What to press for a Casting button: its own name, or R3 when it is the Hold button.
+local function labelOf(slot) return padFor(KEY[slot]) == SPARE and "R3" or slot end
+
+-- The Buttons window's side: every change goes into the saved setup and reaches
+-- the buttons outside a fight.
+ns.SlotLabel = labelOf
+
+--- @param e table|nil a setup entry
+function ns.SpellText(e)
+  if not (e and e.id) then return "Empty" end
+  local found = Spells.Find(class, e.id)
+  local name = C_Spell.GetSpellName(e.id) or found and found.name or "?"
+  local rank = Spells.Rank(e, known)
+  if not rank then return name .. " (not known)" end
+  return e.exact and rank.rank ~= "" and name .. " (" .. rank.rank .. ")" or name
+end
+
+--- The spells this character can put on a button: { { title, spells } }, each
+--- spell { id, name, ranks }.
+function ns.SpellLists()
+  local out = {}
+  for _, title in ipairs(Spells.LISTS) do
+    local list = {}
+    for _, e in ipairs(Spells.CLASS[class]) do
+      if e.list == title and known[e.id] then
+        list[#list + 1] = { id = e.id, name = C_Spell.GetSpellName(e.id) or e.name, ranks = known[e.id] }
+      end
+    end
+    if #list > 0 then out[#out + 1] = { title = title, spells = list } end
+  end
+  return out
+end
+
+function ns.Offer() return db.setup and db.recommended and Spells.Offer(db.setup, db.recommended) or {} end
+
+local function setupChanged(what)
+  dirty = true
+  countOffer()
+  log("buttons: %s", what)
+end
+
+--- @param id number|nil the spell's first ID; nil: empty
+--- @param exact number|nil a rank's ID; nil: always the highest
+function ns.Assign(slot, id, exact)
+  if not db.setup then return end
+  db.setup[slot] = { id = id, exact = exact, own = true }
+  setupChanged(string.format("%s = %s %s", slot, tostring(id or "empty"), exact and tostring(exact) or ""))
+end
+
+--- @param slot string|nil one button back to recommended; nil: all of them
+function ns.UseRecommended(slot)
+  if not (db.setup and db.recommended) then return end
+  for _, s in ipairs(SLOTS) do
+    if not slot or s == slot then db.setup[s] = Spells.Copy(db.recommended[s]) end
+  end
+  setupChanged((slot or "all") .. " as recommended")
+end
+
+function ns.AcceptOffer()
+  for _, change in ipairs(ns.Offer()) do db.setup[change.slot] = Spells.Copy(change.to) end
+  setupChanged("offer accepted")
+end
 
 -- The hold button is a secure button whose snippet, run by the game itself, puts
 -- the healing buttons on the pad while it is down, in a fight too. Letting go
@@ -403,8 +523,8 @@ local function bindAll(auto)
   for _, p in ipairs(PICK) do bind(p.key, (sim and "SteamyHealz_SimPick" or "SteamyHealz_Pick") .. p.slot) end
   local can = sim and simSpells or spellIDs
   for key, pad in pairs(KEY) do
-    -- A dispel you don't know leaves its button alone.
-    if can[key] or not (key == "magic" or key == "disease") then bind(pad, (sim and "SteamyHealz_SimCast" or "SteamyHealz_Cast") .. key) end
+    -- An empty button stays the game's.
+    if can[key] then bind(pad, (sim and "SteamyHealz_SimCast" or "SteamyHealz_Cast") .. key) end
   end
   holdButton:SetAttribute("n", n)
   holdButton:SetAttribute("auto", auto and 1 or 0)
@@ -431,7 +551,7 @@ end
 local function lostBindings()
   if held or not noWindowOpen() then return false end
   if db.hold and not C.holdTaken and not ours(db.hold) then return true end
-  return autoOn and not ours("PAD1") or false
+  return autoOn and not ours("PADDUP") or false
 end
 
 local function makeHoldButton()
@@ -455,9 +575,26 @@ local function makeHoldButton()
   holdButton = b
 end
 
---- The button of a dispel, as written on the marks and in the list of heals.
-local function dispelLabels()
-  return { magic = db.hold == "PADLSTICK" and "R3" or "L3", disease = "View" }
+--- What to press for each kind of debuff, for the marks.
+local function dispelLabels(from)
+  local out = {}
+  for kind, slot in pairs(from) do out[kind] = labelOf(slot) end
+  return out
+end
+
+--- The signs on the display: the button of each size, and what each button casts.
+local function drawSetup()
+  local now = sim and simSpells or slots
+  local bySize = {}
+  for slot, s in pairs(now) do if s.size then bySize[s.size] = slot end end
+  for _, p in ipairs(PICK) do
+    for size, g in pairs(display.boxes[p.slot].glyphs) do g:SetButton(bySize[size] and labelOf(bySize[size]) or "") end
+  end
+  for slot, f in pairs(display.heals) do
+    local s = now[slot]
+    f:SetShown(s ~= nil)
+    if s then f:SetSpell(labelOf(slot), s.size and SIZE_NAME[s.size] or s.spell.short, s.size) end
+  end
 end
 
 local function setUp()
@@ -472,10 +609,15 @@ local function setUp()
     ok, err = pcall(buildCurves, p.slot)
     if not ok then problem("colourError", err) end
     local box = display.boxes[p.slot]
-    ok, err = pcall(box.SetDispels, box, unitOf[p.slot], spellIDs, dispelLabels())
+    ok, err = pcall(box.SetDispels, box, unitOf[p.slot], dispelLabels(removes))
     if not ok then problem("dispelError", err) end
   end
-  for key in pairs(KEY) do buttons["Cast" .. key]:SetAttribute("spell", spellIDs[key]) end
+  for key in pairs(KEY) do
+    local b, s = buttons["Cast" .. key], slots[key]
+    b:SetAttribute("spell", s and s.rank.id or nil)
+    b:SetAttribute("unit", s and s.spell.self and "player" or "focus")
+  end
+  drawSetup()
   bindAll(wantAuto())
 end
 
@@ -491,15 +633,13 @@ local function trySnippet()
 end
 
 -- The cross ---------------------------------------------------------------------
---- Seconds until Renew ends / Shield works again on a player, or nil.
+--- Seconds until what this button put on a player ends (or can be repeated), or nil.
 local function secondsLeft(slot, key)
   local left
   if sim then
-    local p = sim.players[slot]
-    if key == "shield" then left = p.shieldAt - sim.time
-    elseif p.renew then left = p.renew.at - sim.time + (p.renew.left - 1) * 3 end
-  elseif ends[slot] and ends[slot][key] then
-    left = ends[slot][key] - GetTime()
+    left = sim:Wait(slot, key)
+  elseif slots[key] and ends[slot] and ends[slot][slots[key].spell.id] then
+    left = ends[slot][slots[key].spell.id] - GetTime()
   end
   return left and left > 0 and math.ceil(left) or nil
 end
@@ -507,19 +647,22 @@ end
 --- Outside a fight the game tells the real end; it also teaches how long it lasts.
 local function checkEnds()
   for slot, e in pairs(ends) do
-    for key, id in pairs({ renew = spellIDs.renew, shield = WEAKENED_SOUL }) do
-      if e[key] and e.check and GetTime() > e.check then
-        local aura = C_UnitAuras.GetUnitAuraBySpellID(unitOf[slot], id)
-        if aura and readable(aura.expirationTime) and readable(aura.duration) and aura.duration > 0 then
-          e[key] = aura.expirationTime
-          if db.lasts[key] ~= aura.duration then
-            db.lasts[key] = aura.duration
-            log("%s lasts %s s", key, tostring(aura.duration))
+    if e.check and GetTime() > e.check then
+      for _, s in pairs(slots) do
+        local id = s.spell.id
+        if e[id] then
+          local aura = C_UnitAuras.GetUnitAuraBySpellID(unitOf[slot], s.spell.aura or s.rank.id)
+          if aura and readable(aura.expirationTime) and readable(aura.duration) and aura.duration > 0 then
+            e[id] = aura.expirationTime
+            if db.lasts[id] ~= aura.duration then
+              db.lasts[id] = aura.duration
+              log("%s lasts %s s", s.spell.name, tostring(aura.duration))
+            end
           end
         end
       end
+      e.check = nil
     end
-    if e.check and GetTime() > e.check then e.check = nil end
   end
 end
 
@@ -536,24 +679,27 @@ local function drawHeals()
   display.boxes.self.hint:SetText(db.hold == "PADRSHOULDER" and "R3" or "R1")
   -- Bright while the healing buttons are on the pad.
   display.panel:SetAlpha((demo or held ~= (autoOn or false)) and 1 or 0.4)
-  legend.shield.button:SetText(db.hold == "PADLSHOULDER" and "R3" or "L1")
-  local known = sim and simSpells or spellIDs
-  for key, f in pairs(legend) do f:SetAlpha(known[key] and 1 or 0.35) end
-  local labels = dispelLabels()
-  for _, key in ipairs(DISPELS) do -- only there once you know the spell
-    legend[key]:SetShown(known[key] ~= nil or demo)
-    legend[key].button:SetText(labels[key])
+  local now = sim and simSpells or slots
+  for key, f in pairs(legend) do
+    if now[key] and now[key].spell.timer then -- on the picked player
+      local left = selected and secondsLeft(selected, key)
+      f.label:SetText(left and left .. " s" or f.text)
+      f.label:SetTextColor(1, left and 0.82 or 1, left and 0 or 1)
+    else
+      f.label:SetText(f.text)
+      f.label:SetTextColor(1, 1, 1)
+    end
   end
-  for _, key in ipairs({ "renew", "shield" }) do -- on the picked player
-    local left = selected and secondsLeft(selected, key)
-    legend[key].label:SetText(left and left .. " s" or legend[key].text)
-    legend[key].label:SetTextColor(1, left and 0.82 or 1, left and 0 or 1)
+  local bySize = {}
+  for key, s in pairs(now) do
+    if s.size then bySize[s.size] = key else legend[key].lit:SetVertexColor(1, 1, 1, 0) end
   end
   local set = selected and (sim and simCurves or curves)[selected]
   local unit = selected and unitOf[selected]
   for _, size in ipairs(SIZES) do
-    local lit = legend[size].lit
-    if not set or not (sim or UnitExists(unit)) then
+    local lit = bySize[size] and legend[bySize[size]].lit
+    if not lit then -- no button for this size
+    elseif not set or not (sim or UnitExists(unit)) then
       lit:SetVertexColor(1, 1, 1, 0)
     elseif sim then
       local p = sim.players[selected]
@@ -566,9 +712,12 @@ end
 
 --- "Y 12": Renew runs 12 more seconds. "L1 9": Shield works again in 9.
 local function drawTimers(slot)
-  local renew, shield = secondsLeft(slot, "renew"), secondsLeft(slot, "shield")
-  display.boxes[slot].renew:SetText(renew and "Y " .. renew or "")
-  display.boxes[slot].shield:SetText(shield and (db.hold == "PADLSHOULDER" and "R3 " or "L1 ") .. shield or "")
+  local list, now = {}, sim and simSpells or slots
+  for _, key in ipairs(SLOTS) do
+    local left = #list < 2 and now[key] and now[key].spell.timer and secondsLeft(slot, key)
+    if left then list[#list + 1] = { text = labelOf(key) .. " " .. left, shield = now[key].spell.kind == "shield" } end
+  end
+  display.boxes[slot]:SetTimers(list)
 end
 
 local function drawBox(slot)
@@ -595,8 +744,10 @@ end
 local function drawRange(slot)
   local f, unit = display.boxes[slot], unitOf[slot]
   if slot == "self" or not UnitExists(unit) then return f:SetFar(false) end
-  local spell = spellIDs.small or spellIDs.renew or spellIDs.shield
-  local reach
+  local spell, reach
+  for _, key in ipairs(SLOTS) do
+    if not spell and slots[key] and not slots[key].spell.self then spell = spellIDs[key] end
+  end
   if spell then reach = C_Spell.IsSpellInRange(spell, unit) end
   if readable(reach) and reach ~= nil then
     f:SetFar(not reach)
@@ -627,36 +778,40 @@ local function makeSimButtons()
   for key in pairs(KEY) do
     button("Cast" .. key, function()
       local asks = sim.picked and sim:Asks(sim.picked)
-      local running = key == "renew" and sim.picked and secondsLeft(sim.picked, "renew")
+      local s = simSpells[key]
+      local running = s and s.kind == "hot" and sim.picked and secondsLeft(sim.picked, key)
       simNote = sim:Press(key, moving())
       if not simNote then
-        local wait = math.max(1.5, simSpells[key].cast)
-        for _, f in pairs(display.heals) do f.cooldown:SetCooldown(GetTime(), wait) end
-        if running then simNote = "|cffffd040Renew still had " .. running .. " s left|r" end
+        local wait = math.max(1.5, s.cast)
+        for k, f in pairs(display.heals) do
+          f.cooldown:SetCooldown(GetTime(), k == key and s.cooldown and s.cast + s.cooldown or wait)
+        end
+        if running then simNote = "|cffffd040" .. s.spell.name .. " still had " .. running .. " s left|r" end
       end
-      if simNote or not COLOR[key] then return end
-      simNote = asks == key and "|cff40e060Right!|r"
-        or asks and "|cffffd040" .. LETTER[asks] .. " was the right one|r"
+      if simNote or s.kind ~= "heal" then return end
+      local right
+      for k, other in pairs(simSpells) do if asks and other.size == asks then right = labelOf(k) end end
+      simNote = asks and asks == s.size and "|cff40e060Right!|r"
+        or right and "|cffffd040" .. right .. " was the right one|r"
         or "|cffffd040Grey bar: no heal needed yet|r"
     end)
   end
 end
 
---- The character's own spells as plain numbers; stand-ins for what is missing.
+--- The buttons' own spells as plain numbers; stand-ins for what can't be read.
 local function practiceSpells()
   local out = {}
   local stand = { small = { 150, 60 }, medium = { 300, 120 }, big = { 450, 190 } }
-  for _, k in ipairs(SIZES) do
-    local s = sizes and sizes[k]
-    out[k] = { amount = s and s.amount or stand[k][1], cost = s and s.cost or stand[k][2],
-      cast = s and s.cast and s.cast / 1000 or 2.5 }
-  end
-  for _, k in ipairs({ "renew", "shield", "magic", "disease" }) do
-    local id = spellIDs[k]
-    if id then
-      local costs = C_Spell.GetSpellPowerCost(id)
-      out[k] = { amount = Rules.Amount(C_Spell.GetSpellDescription(id)) or out.medium.amount,
-        cost = costs and costs[1] and costs[1].cost or out.medium.cost, cast = 0 }
+  for key, s in pairs(slots) do
+    local e, guess = s.spell, stand[s.size or "medium"]
+    local over = Rules.OverTime(s.rank.text) or guess[1]
+    out[key] = { spell = e, size = s.size, kind = e.kind, cost = s.rank.cost or guess[2],
+      cast = s.rank.cast and s.rank.cast / 1000 or e.kind == "heal" and 2.5 or 0,
+      amount = s.rank.amount or guess[1], cooldown = e.cooldown, removes = e.removes, jumps = e.jumps,
+      full = e.full, lights = e.lights, needsTimer = e.needsTimer }
+    if e.every then
+      local ticks = math.floor((db.lasts[e.id] or e.timer) / e.every)
+      out[key].over = { amount = over, ticks = math.max(1, ticks), every = e.every }
     end
   end
   return out
@@ -667,7 +822,7 @@ local function newSim(level)
   if not readable(max) or max <= 0 then max = 2000 end
   simSpells = practiceSpells()
   local who = { up = { "Brakka", "WARRIOR" }, right = { "Shivs", "ROGUE" }, down = { "Zulrik", "HUNTER" },
-    left = { "Ember", "MAGE" }, self = { shortName("player") or "You", "PRIEST" } }
+    left = { "Ember", "MAGE" }, self = { shortName("player") or "You", class } }
   local players = {}
   for _, p in ipairs(PICK) do
     players[#players + 1] = { slot = p.slot, name = who[p.slot][1], tank = p.slot == "up", max = p.slot == "up" and max * 1.5 or max }
@@ -675,6 +830,7 @@ local function newSim(level)
   sim = ns.Sim.New({ players = players, spells = simSpells, level = level })
   sim.level = level
   simCurves = {}
+  drawSetup()
   for slot, p in pairs(sim.players) do p.class = who[slot][2] end
   for slot, p in pairs(sim.players) do simCurves[slot] = makeCurves(p.limits) end
   selected, simNote, manaFrom = nil, nil, nil
@@ -699,7 +855,7 @@ function ns.StartMove()
     sim.players[slot].hp = sim.players[slot].max * share
   end
   sim.players.left.far = true -- show what that looks like
-  sim.players.down.debuff = { kind = "magic" }
+  sim.players.down.debuff = { kind = removes.magic and "magic" or next(removes) or "magic" }
   ns.Windows.HideSettings()
   display.info:SetText("")
   -- L1 or R1 may be the Hold button: our own bindings step aside.
@@ -710,6 +866,7 @@ function ns.StartMove()
     log("display %s after %d presses", saved and "saved: " .. ns.Display.PlaceText() or "not moved", presses)
     sim, demo, selected = nil, false, nil
     display.info:SetText("")
+    drawSetup()
     if fighting() then return end
     bindAll(wantAuto())
     if not quiet then ns.Windows.ShowSettings() end
@@ -732,6 +889,7 @@ function stopSim(quiet)
     notice = result.tip
   end
   sim, selected, manaFrom = nil, nil, nil
+  drawSetup()
   display.cast:Hide()
   display.rule:Hide()
   display.info:SetText("")
@@ -797,15 +955,16 @@ local function readyLine()
   if fighting() or not IsInGroup() then return nil end
   -- Hidden buffs would all look missing.
   if C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() then return nil end
-  local o = { fortitude = {} }
+  local o, each = { names = {} }, ready.each
+  o.each = each and each.label
   for _, p in ipairs(PICK) do
     local unit = unitOf[p.slot]
-    if knows.fortitude and UnitExists(unit) and UnitIsConnected(unit) and UnitIsVisible(unit)
-      and not UnitIsDeadOrGhost(unit) and lacks(unit, knows.fortitude) then
-      o.fortitude[#o.fortitude + 1] = p.slot == "self" and "you" or UnitName(unit)
+    if each and UnitExists(unit) and UnitIsConnected(unit) and UnitIsVisible(unit)
+      and not UnitIsDeadOrGhost(unit) and lacks(unit, each.names) then
+      o.names[#o.names + 1] = p.slot == "self" and "you" or UnitName(unit)
     end
   end
-  o.innerFire = knows.innerFire and lacks("player", knows.innerFire) or nil
+  o.you = ready.you and lacks("player", ready.you.names) and ready.you.label or nil
   local mana, max = UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana)
   if readable(mana) and readable(max) and max > 0 then o.mana = mana / max end
   return Rules.Ready(o)
@@ -849,12 +1008,19 @@ function ns.Lines()
   elseif n("pickHidden") >= 5 then line(INFO .. "3 Picking: the game hides the answer. Was it the right player?")
   else line(WAIT .. string.format("3 Picking: %d of 5 picks in a fight", n("pick"))) end
 
-  local missing, casts = {}, {}
-  for _, k in ipairs(SIZES) do
-    casts[#casts + 1] = LETTER[k] .. " " .. n("cast_" .. k)
-    if n("cast_" .. k) == 0 then missing[#missing + 1] = LETTER[k] end
+  local missing, casts, off, taken = {}, {}, {}, 0
+  for _, key in ipairs(SLOTS) do
+    local s = slots[key]
+    if s and s.size then
+      casts[#casts + 1] = key .. " " .. n("cast_" .. key)
+      if n("cast_" .. key) == 0 then missing[#missing + 1] = key end
+    elseif s and s.spell.removes then
+      off[#off + 1] = string.format("%s (%s) %d", s.spell.name, table.concat(s.spell.removes, ", "), n("cast_" .. key))
+      taken = taken + n("cast_" .. key)
+    end
   end
   if n("healWrong") > 0 then line(BAD .. string.format("4 Heals: %d went to someone else", n("healWrong")))
+  elseif #casts == 0 then line(INFO .. "4 Heals: no direct heal on a button")
   elseif #missing == 0 then line(OK .. "4 Heals landed in fights: " .. table.concat(casts, ", "))
   else line(WAIT .. "4 Heals: still to cast in a fight: " .. table.concat(missing, ", ")) end
 
@@ -867,14 +1033,8 @@ function ns.Lines()
   else line(WAIT .. "5 Hold button: hold " .. hold .. " once with this window closed") end
 
   if C.dispelError then line(BAD .. "6 Dispel marker: " .. C.dispelError)
-  elseif not (spellIDs.magic or spellIDs.disease) then line(INFO .. "6 Dispel marker: no spell that removes Magic or Disease yet")
-  else
-    local t = {}
-    for _, k in ipairs(DISPELS) do
-      if spellIDs[k] then t[#t + 1] = string.format("%s (%s) %d", tostring(C_Spell.GetSpellName(spellIDs[k])), k, n("cast_" .. k)) end
-    end
-    line((n("cast_magic") + n("cast_disease") > 0 and OK or WAIT) .. "6 Dispels cast in fights: " .. table.concat(t, ", "))
-  end
+  elseif #off == 0 then line(INFO .. "6 Dispel marker: no spell that removes a debuff on a button")
+  else line((taken > 0 and OK or WAIT) .. "6 Dispels cast in fights: " .. table.concat(off, ", ")) end
 
   if C.manaError then line(BAD .. "7 Mana cue: " .. C.manaError)
   elseif C.manaFight then line(OK .. "7 Mana cue: your casts are seen in a fight")
@@ -895,15 +1055,28 @@ function ns.Lines()
   elseif C.readySeen then line(OK .. "Ready check: worked out") end
   line(C.blocked and (BAD .. "8 Blocked by the game: " .. C.blocked) or (OK .. "8 Nothing blocked by the game so far"))
   line(INFO .. "Secure snippets: " .. (C.snippet or "?"))
-  if sizes then
-    local t = {}
-    for _, k in ipairs(SIZES) do
-      local s = sizes[k]
-      t[#t + 1] = string.format("%s = %s %s (%d)", LETTER[k], s.name, s.rank, s.amount)
+  if C.spellError then line(BAD .. "Spells: " .. C.spellError) end
+  if sizes and sizes.unread then line(BAD .. "Heal sizes: the amounts can't be read") end
+  if not db.setup then line(WAIT .. "Buttons: no setup yet") end
+  for _, key in ipairs(SLOTS) do
+    local e, s = db.setup and db.setup[key], slots[key]
+    if s then
+      line(INFO .. string.format("%s = %s %s (%d)%s%s", key, s.spell.name, s.rank.rank, s.rank.id,
+        s.size and string.format(", %s, heals %s", s.size, tostring(s.rank.amount)) or "", e.own and ", own choice" or ""))
+    elseif e and e.id then
+      line(INFO .. string.format("%s = %d, not known", key, e.id))
     end
-    line(INFO .. table.concat(t, ",  "))
-  else
-    line(BAD .. string.format("No heal sizes: %d heals found, no amounts read", n("heals")) .. (C.spellError and (" - " .. C.spellError) or ""))
+  end
+  return out
+end
+
+--- The class's spells this character has, with IDs, for the report.
+function ns.KnownLines()
+  local out = {}
+  for _, e in ipairs(Spells.CLASS[class]) do
+    local t = {}
+    for _, one in ipairs(known[e.id] or {}) do t[#t + 1] = one.id .. (one.amount and "=" .. one.amount or "") end
+    if #t > 0 then out[#out + 1] = e.name .. ": " .. table.concat(t, " ") end
   end
   return out
 end
@@ -955,6 +1128,7 @@ local function tick(_, elapsed)
   if slow < 0.5 then return end
   if not dirty and not demo and not fighting() and lostBindings() then bindAll(wantAuto()) end
   slow = 0
+  if textsFrom and GetTime() - textsFrom >= 10 then dirty = true end
   if dirty and not demo and not fighting() then
     local ok, err = pcall(setUp)
     if not ok then problem("colourError", "setup: " .. tostring(err)) end
@@ -967,7 +1141,7 @@ local function tick(_, elapsed)
   if not ok then problem("readyError", err) elseif not fighting() and IsInGroup() then C.readySeen = true end
 end
 
-local function sizeOf(spellID)
+local function slotOf(spellID)
   for key, id in pairs(spellIDs) do if id == spellID then return key end end
 end
 
@@ -975,7 +1149,8 @@ local events = {}
 function events.UNIT_SPELLCAST_SENT(_, target, _, spellID)
   sentTo = selected
   if not fighting() or not selected then return end
-  if not (readable(spellID) and readable(target)) or not sizeOf(spellID) then return end
+  if not (readable(spellID) and readable(target)) or not slotOf(spellID) then return end
+  if slots[slotOf(spellID)].spell.self then return end
   local want = UnitName(unitOf[selected])
   if not readable(want) or not want or not target or target == "" then return end
   -- One name can come with a surname or realm the other lacks: "Zorin", "Zorin Hellsinger".
@@ -989,15 +1164,16 @@ function events.UNIT_SPELLCAST_SUCCEEDED(_, _, spellID)
     if fighting() then problem("manaError", "your own casts are hidden") end
     return
   end
-  local key = sizeOf(spellID)
+  local key = slotOf(spellID)
+  local spell = key and slots[key].spell
   if key and fighting() then add("cast_" .. key) end
-  if LASTS[key or ""] and sentTo then
+  if spell and spell.timer and sentTo then
     local guid = UnitGUID(unitOf[sentTo])
     if not readable(guid) then guid = nil end
     local e = ends[sentTo] or {}
     ends[sentTo] = e
     e.guid, e.check = guid, GetTime() + 0.5
-    e[key] = GetTime() + (db.lasts[key] or LASTS[key])
+    e[spell.id] = GetTime() + (db.lasts[spell.id] or spell.timer)
   end
   local costs = C_Spell.GetSpellPowerCost(spellID)
   local cost = costs and costs[1]
@@ -1051,21 +1227,22 @@ function events.PLAYER_REGEN_ENABLED()
   logResults()
 end
 
+-- Start --------------------------------------------------------------------------------
 local f = CreateFrame("Frame")
-f:RegisterEvent("PLAYER_LOGIN")
-f:SetScript("OnEvent", function(self, event, ...)
-  if event ~= "PLAYER_LOGIN" then return events[event](...) end
-  SteamyHealzDB = SteamyHealzDB or {}
-  db = SteamyHealzDB
-  db.log = db.log or {}
-  db.lasts, db.best = db.lasts or {}, db.best or {}
-  ns.db = db
+
+--- What an earlier version kept for the whole account, once for each character.
+--- The scores were a priest's.
+local SHARED = { "hold", "auto", "tank", "places", "minimap" }
+local function takeShared()
+  local shared = SteamyHealzDB
+  if db.started or type(shared) ~= "table" then return end
+  for _, key in ipairs(SHARED) do db[key] = ns.Takeover.CopyOf(shared[key]) end
+  if class == "PRIEST" then db.best, db.last = ns.Takeover.CopyOf(shared.best) or {}, ns.Takeover.CopyOf(shared.last) end
+end
+
+local function start()
+  takeShared()
   if type(db.minimap) ~= "table" then db.minimap = { hide = false } end
-  if select(2, UnitClass("player")) ~= "PRIEST" then return end
-  if ns.Takeover.Needed() then
-    ns.Takeover.waiting = true
-    return ns.Takeover.Start()
-  end
   db.started = true
   log("login on %s, version %s, build %s", date("%Y-%m-%d"), ns.Report.Version(), tostring((select(2, GetBuildInfo()))))
   makeHoldButton()
@@ -1078,14 +1255,57 @@ f:SetScript("OnEvent", function(self, event, ...)
   ns.Windows.MakeMinimapIcon()
   trySnippet()
   for name in pairs(events) do
-    if name:find("^UNIT_") then self:RegisterUnitEvent(name, "player") else self:RegisterEvent(name) end
+    if name:find("^UNIT_") then f:RegisterUnitEvent(name, "player") else f:RegisterEvent(name) end
   end
-  self:SetScript("OnUpdate", tick)
+  f:SetScript("OnUpdate", tick)
   -- By itself only the first time; after that Hold + Menu, the key binding or /steamy.
   if not db.shown then
     db.shown = true
     ns.Windows.ShowPractice()
   end
+end
+
+--- The answer to "do you heal on this character?". On starts at once, or after the
+--- fight: secure buttons can't be made in one. Off needs a reload to undo them.
+function ns.SetHealer(on)
+  db.on = on
+  if not on then
+    if display then ReloadUI() end
+    return
+  end
+  if display then return end
+  if ns.Takeover.Needed() then
+    ns.Takeover.waiting = true
+    return ns.Takeover.Start()
+  end
+  if fighting() then
+    ns.Chat("starts when this fight is over.")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+  else
+    start()
+  end
+end
+
+f:RegisterEvent("PLAYER_LOGIN")
+f:SetScript("OnEvent", function(_, event, ...)
+  if event ~= "PLAYER_LOGIN" then
+    if display then return events[event](...) end
+    if event == "PLAYER_REGEN_ENABLED" and db.on then start() end
+    return
+  end
+  class = select(2, UnitClass("player"))
+  if not Spells.CLASS[class] then return end
+  SteamyHealzCharDB = SteamyHealzCharDB or {}
+  db = SteamyHealzCharDB
+  db.log = db.log or {}
+  db.lasts, db.best = db.lasts or {}, db.best or {}
+  ns.db = db
+  if db.on == false then return end
+  if ns.Takeover.Needed() then
+    ns.Takeover.waiting = true
+    return ns.Takeover.Start()
+  end
+  if db.on then start() else ns.Windows.AskHealer() end
 end)
 
 SLASH_STEAMYHEALZ1 = "/steamy"

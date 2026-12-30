@@ -123,6 +123,30 @@ function Windows.TogglePractice()
   if practice and practice:IsShown() then practice:Hide() else Windows.ShowPractice() end
 end
 
+-- Do you heal on this character? ----------------------------------------------------------
+local question
+
+--- Asked once per character, at login; /steamy asks again where the answer was no.
+function Windows.AskHealer()
+  if not question then
+    local Style = ns.Style
+    question = Style.Window("SteamyHealzQuestion", "Steamy Healz", WIDTH, 206)
+    Style.Text(question, PAD, -58, WIDTH - PAD * 2, "GameFontHighlightLarge"):SetText("Do you heal on this character?")
+    Style.Text(question, PAD, -84, WIDTH - PAD * 2):SetText("Yes gives your gamepad healing buttons for dungeons, with spells that fit "
+      .. "your class and level. No keeps Steamy Healz off here; type /steamy if you change your mind.")
+    for i, answer in ipairs({ { "Yes, I heal", true }, { "No", false } }) do
+      local b = Style.Button(question, answer[1], 140, 32)
+      b:SetTone(answer[2] and "go" or "normal")
+      b:SetPoint("BOTTOMLEFT", PAD + (i - 1) * 150, 18)
+      b:SetScript("OnClick", function()
+        question:Hide()
+        ns.SetHealer(answer[2])
+      end)
+    end
+  end
+  question:Show()
+end
+
 -- Choosing the Hold button by pressing it -----------------------------------------------
 local function buildAsker()
   local Style = ns.Style

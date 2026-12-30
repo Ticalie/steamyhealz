@@ -29,11 +29,13 @@ function Report.Text()
   local version, build = GetBuildInfo()
   line("Steamy Healz %s, game %s (%s), %s", Report.Version(), tostring(version), tostring(build),
     GetLocale and GetLocale() or "?")
-  line("Level %s, hold button %s, auto in dungeons %s", tostring(UnitLevel and UnitLevel("player") or "?"),
+  line("%s, level %s, hold button %s, auto in dungeons %s", tostring((select(2, UnitClass("player")))), tostring(UnitLevel and UnitLevel("player") or "?"),
     tostring(db.hold), db.auto and "on" or "off")
   line("Display: %s", ns.Display.PlaceText())
   out[#out + 1] = ""
   for _, text in ipairs(ns.Lines()) do out[#out + 1] = plain(text) end
+  out[#out + 1] = ""
+  for _, text in ipairs(ns.KnownLines()) do out[#out + 1] = plain(text) end
   out[#out + 1] = ""
   for i = math.max(1, #db.log - KEEP + 1), #db.log do out[#out + 1] = plain(db.log[i]) end
   return table.concat(out, "\n")
@@ -52,7 +54,7 @@ local function build()
   end)
   Style.Text(window, Style.PAD, -54, WIDTH - Style.PAD * 2):SetText(
     "Press Ctrl+C, then paste it into an issue on github.com/Ticalie/steamyhealz. No keyboard? After you log out, the same log is in the file "
-      .. Style.HEX.accent .. "SavedVariables\\SteamyHealz.lua|r in your account's WTF folder.")
+      .. Style.HEX.accent .. "SavedVariables\\SteamyHealz.lua|r in your character's own WTF folder.")
   local box = CreateFrame("Frame", nil, window, "BackdropTemplate")
   box:SetPoint("TOPLEFT", Style.PAD, -106)
   box:SetPoint("BOTTOMRIGHT", -Style.PAD, 56)

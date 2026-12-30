@@ -9,7 +9,7 @@ local Takeover = {}
 ns.Takeover = Takeover
 
 local OLD = "GoingGraceful"
-local KEYS = { "hold", "auto", "tank", "places", "lasts", "best", "last", "minimap", "shown" }
+local KEYS = { "hold", "auto", "tank", "places", "best", "last", "minimap", "shown" }
 
 local window
 
@@ -19,6 +19,8 @@ local function copy(v)
   for k, x in pairs(v) do out[k] = copy(x) end
   return out
 end
+
+Takeover.CopyOf = copy
 
 --- Take the old addon's settings over the new one's. Pure.
 function Takeover.Copy(old, new)
@@ -30,9 +32,13 @@ function Takeover.Needed()
   return C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(OLD) and true or false
 end
 
---- Only until Steamy Healz has run once: after that its own settings count.
+--- Only until Steamy Healz has run once: after that its own settings count. They
+--- go where every character takes its first settings from.
 local function copySettings()
-  if not ns.db.started and type(_G.GoingGracefulDB) == "table" then Takeover.Copy(_G.GoingGracefulDB, ns.db) end
+  SteamyHealzDB = SteamyHealzDB or {}
+  if not SteamyHealzDB.started and not ns.db.started and type(_G.GoingGracefulDB) == "table" then
+    Takeover.Copy(_G.GoingGracefulDB, SteamyHealzDB)
+  end
 end
 
 function Takeover.Show()
