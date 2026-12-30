@@ -28,7 +28,9 @@ Press **Copy report** in Settings and paste it into a [new issue](https://github
 
 ## Like it?
 
-You can [buy me a coffee on Ko-fi](https://ko-fi.com/B7E72DGS8W). The addon is free either way.
+The addon is free. If it helps you, you can buy me a coffee.
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/B7E72DGS8W)
 
 ## License
 
