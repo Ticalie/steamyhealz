@@ -26,6 +26,10 @@ For 5-player groups. This is a beta.
 
 Press **Copy report** in Settings and paste it into a [new issue](https://github.com/Ticalie/steamyhealz/issues). The addon sends nothing by itself.
 
+## Like it?
+
+You can [buy me a coffee on Ko-fi](https://ko-fi.com/B7E72DGS8W). The addon is free either way.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The libraries in `Libs/` are other people's work, under their own terms.
