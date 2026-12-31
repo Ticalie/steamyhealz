@@ -289,6 +289,20 @@ local function play(class, old)
   said=nil; ev.scr.OnEvent(ev,"SPELLS_CHANGED"); run(1); assert(not said,"told once"); setting"Buttons".run(); assert(shows"becomes"); clickPart"Use the better setup"; run(1)
   assert(castOf"X"==6063 and castOf"B"==2055 and #ns.Offer()==0 and not shows"becomes")
   clickPart"Reset to recommended"; run(1); assert(castOf"B"==10963 and castOf"Y"==139 and castOf"L1"==17 and not SteamyHealzCharDB.setup.A.own); clickPart"Back to Settings"; assert(opened() and not SteamyHealzButtons.shown)
+  -- A heal to someone else: the log says to which spot and what led up to it, no names
+  do local db=SteamyHealzCharDB; local from=#db.log; local guids,exists=UnitGUID,UnitExists; UnitExists=function(u) return u=="focus" and focus~=nil or hp[u]~=nil end; local people={party1="g1",party2="g2",player="me"}
+   UnitGUID=function(u) return people[u] end; ev.scr.OnEvent(ev,"GROUP_ROSTER_UPDATE"); run(1); hold(true); fight=true; local up,right=SteamyHealz_Pickup.attr.unit,SteamyHealz_Pickright.attr.unit; press"PADDUP"; press"PAD2"
+   people[up]="g3"; ev.scr.OnEvent(ev,"GROUP_ROSTER_UPDATE"); focus=right
+   ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",UnitName(right),"g",SteamyHealz_CastB.attr.spell)
+   local text=table.concat(db.log,"\n",from+1)
+   for _,want in ipairs{"group changed: someone else on up; picked up","heal meant for up went to right","focus is right","last press B","same player there: no","pick up, focus is up","on up, right"} do assert(text:find(want,1,true),want.." / "..text) end
+   assert(not text:find"Tanky" and not text:find"party%d" and not text:find"trailError",text)
+   -- Hidden values never reach a comparison
+   UnitGUID=function() return secret"g" end; local same=UnitIsUnit; UnitIsUnit=function() return secret(true) end; local n=UnitName; UnitName=function() return secret"x" end
+   ev.scr.OnEvent(ev,"GROUP_ROSTER_UPDATE"); ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",secret"x","g",2055)
+   SteamyHealz_Pickup.scr.PostClick(SteamyHealz_Pickup,"LeftButton",true); SteamyHealz_CastB.scr.PostClick(SteamyHealz_CastB,"LeftButton",true)
+   UnitName,UnitIsUnit,UnitGUID,UnitExists=n,same,guids,exists; assert(not table.concat(db.log,"\n"):find"trailError",table.concat(db.log,"\n"))
+   hold(false); fight=false; run(1) end
   -- The report: plain text, and nobody's name in it
   click"Copy report"; assert(not opened() and SteamyHealzReport.shown)
   local text=SteamyHealzReport.edit.text; assert(text:find("Steamy Healz 9.9, game 1.60.1",1,true) and text:find("PASS  4 Heals",1,true) and text:find("login on",1,true),text)

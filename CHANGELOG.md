@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2
+
+- The log says more when a heal goes to someone else than the player you picked: to which spot, and what led up to it. Still no names
+
 ## 0.13.1
 
 - Ready for WoW Forever 1.60.2: with Auto in dungeons on, an open game window keeps the D-pad there too

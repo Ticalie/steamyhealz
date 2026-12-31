@@ -82,6 +82,85 @@ local function problem(key, err)
   end
 end
 
+-- The trail: the last picks, presses and casts, kept in memory and written to the
+-- log only when a heal went to someone else. Spots on the display, never names.
+local Trail = { lines = {}, seats = {} }
+function Trail.Note(fmt, ...)
+  local t = Trail.lines
+  t[#t + 1] = { at = GetTime(), text = string.format(fmt, ...) }
+  if #t > 12 then table.remove(t, 1) end
+end
+--- The spot of the player a unit like "focus" is.
+function Trail.Spot(unit)
+  if not UnitExists(unit) then return "nobody" end
+  local hidden
+  for _, p in ipairs(PICK) do
+    local ok, same = pcall(UnitIsUnit, unit, unitOf[p.slot])
+    if not ok or not readable(same) then hidden = true elseif same then return p.slot end
+  end
+  return hidden and "hidden" or "outside the group"
+end
+--- Every spot with this name: two players can share a first name.
+function Trail.Named(name)
+  local out = {}
+  for _, p in ipairs(PICK) do
+    local other = UnitName(unitOf[p.slot])
+    if not readable(other) then return "hidden" end
+    if other and other:match("^[^%s%-]+") == name:match("^[^%s%-]+") then out[#out + 1] = p.slot end
+  end
+  return #out > 0 and table.concat(out, " or ") or "outside the group"
+end
+function Trail.Guid(unit)
+  local guid = UnitGUID(unit)
+  return readable(guid) and guid or nil
+end
+local function ago(at) return at and string.format("%.1f s before", GetTime() - at) or "never" end
+function Trail.Picked(slot)
+  Trail.pick = { slot = slot, at = GetTime(), guid = Trail.Guid(unitOf[slot]) }
+  Trail.Note("pick %s, focus is %s", slot, Trail.Spot("focus"))
+end
+function Trail.Pressed(key)
+  Trail.press = { key = key, at = GetTime() }
+  Trail.Note("press %s, focus is %s", key, Trail.Spot("focus"))
+end
+--- Whether someone else sits on a spot now than when it was picked.
+function Trail.SamePlayer()
+  local pick = Trail.pick
+  local now = pick and Trail.Guid(unitOf[pick.slot])
+  if not pick or not pick.guid or not now then return "unknown" end
+  return pick.guid == now and "yes" or "no"
+end
+--- Logs when another player sits on a spot, a fight included.
+function Trail.Seats(why)
+  local changed = {}
+  for _, p in ipairs(PICK) do
+    local unit = unitOf[p.slot]
+    local guid = unit and Trail.Guid(unit) or false
+    if Trail.seats[p.slot] ~= nil and Trail.seats[p.slot] ~= guid then
+      changed[#changed + 1] = p.slot .. (guid and "" or " (empty)")
+    end
+    Trail.seats[p.slot] = guid
+  end
+  if #changed == 0 then return end
+  Trail.moved = GetTime()
+  log("%s: someone else on %s; picked %s, focus is %s", why, table.concat(changed, ", "), tostring(selected), Trail.Spot("focus"))
+end
+function Trail.Wrong(target, spellID)
+  local press, pick = Trail.press, Trail.pick
+  log("heal meant for %s went to %s: spell %d, focus is %s, target is %s", selected, Trail.Named(target), spellID,
+    Trail.Spot("focus"), Trail.Spot("target"))
+  log("  last press %s %s; picked %s %s, same player there: %s; group moved %s; hold %s, auto %s", press and press.key or "none",
+    ago(press and press.at), pick and pick.slot or "none", ago(pick and pick.at), Trail.SamePlayer(), ago(Trail.moved),
+    held and "down" or "up", autoOn and "on" or "off")
+  for _, line in ipairs(Trail.lines) do log("  %s: %s", ago(line.at), line.text) end
+  Trail.lines = {}
+end
+--- The trail must never stop a heal or the display.
+function Trail.Try(what, ...)
+  local ok, err = pcall(Trail[what], ...)
+  if not ok then problem("trailError", err) end
+end
+
 -- Spells ----------------------------------------------------------------------
 local function has(id)
   if C_SpellBook and C_SpellBook.IsSpellKnown then
@@ -251,6 +330,7 @@ local function assign()
     local _, class = UnitClass(unitOf[p.slot])
     classOf[p.slot] = readable(class) and class or nil
   end
+  Trail.Try("Seats", "set up")
 end
 
 local function makeCurves(lim)
@@ -327,6 +407,7 @@ local function makeButtons()
     b:SetScript("PostClick", function(self, _, down)
       if not down then return end
       selected = slot
+      Trail.Try("Picked", slot)
       if autoOn and not held then add("autoPick") end
       if not fighting() then add("pickCalm") return end
       add("pick")
@@ -340,7 +421,9 @@ local function makeButtons()
     local b = makeButton("Cast" .. key)
     b:SetAttribute("type", "spell")
     b:SetScript("PostClick", function(_, _, down)
-      if down then add((fighting() and "press_" or "calm_") .. key) end
+      if not down then return end
+      add((fighting() and "press_" or "calm_") .. key)
+      Trail.Try("Pressed", key)
     end)
   end
 end
@@ -1158,14 +1241,17 @@ local events = {}
 function events.UNIT_SPELLCAST_SENT(_, target, _, spellID)
   sentTo = selected
   if not fighting() or not selected then return end
-  if not (readable(spellID) and readable(target)) or not slotOf(spellID) then return end
+  if not (readable(spellID) and readable(target)) then Trail.Try("Note", "cast, its player hidden") return end
+  if not slotOf(spellID) then Trail.Try("Note", "cast %d, not on a button", spellID) return end
   if slots[slotOf(spellID)].spell.self then return end
   local want = UnitName(unitOf[selected])
   if not readable(want) or not want or not target or target == "" then return end
   -- One name can come with a surname or realm the other lacks: "Zorin", "Zorin Hellsinger".
   if target:match("^[^%s%-]+") ~= want:match("^[^%s%-]+") then
     add("healWrong")
-    log("heal meant for %s went to someone else", selected)
+    Trail.Try("Wrong", target, spellID)
+  else
+    Trail.Try("Note", "cast %d on %s, right", spellID, selected)
   end
 end
 function events.UNIT_SPELLCAST_SUCCEEDED(_, _, spellID)
@@ -1203,7 +1289,10 @@ end
 events.ADDON_ACTION_BLOCKED = blocked
 events.ADDON_ACTION_FORBIDDEN = blocked
 local function again() dirty = true end
-events.GROUP_ROSTER_UPDATE = again
+function events.GROUP_ROSTER_UPDATE()
+  dirty = true
+  Trail.Try("Seats", "group changed")
+end
 function events.PLAYER_ENTERING_WORLD() held, dirty = false, true end
 -- Fires just before the fight locks bindings: a window open right then must not
 -- leave the whole fight without healing buttons.
