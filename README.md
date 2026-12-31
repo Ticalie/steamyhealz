@@ -2,9 +2,13 @@
 
 <img src="docs/brand/logo-400.png" width="128" alt="A Steam Deck breathing out a heart of steam">
 
-Dungeon healing for **priests, paladins, shamans and druids** on a **gamepad**, for World of Warcraft: Forever. Made on a Steam Deck.
+Dungeon healing for **priests, paladins, shamans and druids** on a **gamepad**, for World of Warcraft: Forever. Made for the Steam Deck; other gamepads work too.
 
 Hold one button, and your pad heals: the D-pad picks a player, the other buttons cast your heals. Let go, and your normal buttons are back. It works in fights too.
+
+[![Watch the 26-second video](https://i.ytimg.com/vi/tkjFZGLOGPA/maxresdefault.jpg)](https://youtu.be/tkjFZGLOGPA)
+
+**[Get it on CurseForge](https://www.curseforge.com/wow/addons/steamy-healz)**, free.
 
 - **See which heal fits.** Each player's bar takes the colour of the heal they need and the letter of its button, and stays grey when they need none.
 - **Your own spells.** Start with a setup recommended for your class and level, and change any button.
