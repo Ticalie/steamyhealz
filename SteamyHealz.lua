@@ -59,7 +59,7 @@ local autoOn -- the healing buttons are there without holding
 -- When a heal over time ends on a player, and when they can be shielded again
 -- (Weakened Soul). Kept on our own clock from the casts: a fight hides buffs.
 local ends = {} -- player's slot -> { spell's first ID -> time }
-local sentTo -- the slot the last cast went to
+local sentTo -- the slot the last cast went to; nil when it was not one of our buttons
 
 local function fighting() return InCombatLockdown() and true or false end
 local function readable(v)
@@ -123,13 +123,14 @@ function Trail.Picked(slot)
   Trail.Note("pick %s, focus is %s", slot, Trail.Spot("focus"))
 end
 --- Why the picked player can't get a heal: "dead", "can't be healed" or "hidden";
---- nil when they can.
+--- nil when they can. "can't be healed, dead or not is hidden": the game won't say.
 function Trail.Unfit()
   local can = SecureCmdOptionParse(CAN_HEAL)
   if not readable(can) then return "hidden" end
   if can then return nil end
   local dead = UnitIsDeadOrGhost("focus")
-  return readable(dead) and dead and "dead" or "can't be healed"
+  if not readable(dead) then return "can't be healed, dead or not is hidden" end
+  return dead and "dead" or "can't be healed"
 end
 function Trail.Pressed(key)
   Trail.press = { key = key, at = GetTime() }
@@ -1270,13 +1271,22 @@ local function slotOf(spellID)
   for key, id in pairs(spellIDs) do if id == spellID then return key end end
 end
 
+--- Whether a cast came from one of our buttons: pressed just now, with this spell on
+--- it. The same spell can be cast from the normal action bar too.
+local function fromButton(spellID)
+  local press = Trail.press
+  return press ~= nil and readable(spellID) and spellIDs[press.key] == spellID and GetTime() - press.at < 1
+end
+
 local events = {}
 function events.UNIT_SPELLCAST_SENT(_, target, _, spellID)
-  sentTo = selected
+  local mine = fromButton(spellID)
+  sentTo = mine and selected or nil
   if not fighting() or not selected then return end
   if not (readable(spellID) and readable(target)) then Trail.Try("Note", "cast, its player hidden") return end
   if not slotOf(spellID) then Trail.Try("Note", "cast %d, not on a button", spellID) return end
   if slots[slotOf(spellID)].spell.self then return end
+  if not mine then Trail.Try("Note", "cast %d, not from a healing button", spellID) return end
   local want = UnitName(unitOf[selected])
   if not readable(want) or not want or not target or target == "" then return end
   -- One name can come with a surname or realm the other lacks: "Zorin", "Zorin Hellsinger".

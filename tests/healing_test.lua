@@ -307,6 +307,11 @@ local function play(class, old)
    assert(press"PAD2"=="held back" and press"PAD2"=="held back","no heal for the dead"); assert(#db.log==from+1 and db.log[#db.log]:find("B held back: up, dead",1,true),db.log[#db.log])
    SteamyHealz_CastB.attr.unit="player"; assert(press"PAD2"~="held back","your own spells still work"); SteamyHealz_CastB.attr.unit="focus"
    press"PADDRIGHT"; assert(press"PAD2"~="held back"); unfit[up]=nil; press"PADDUP"; assert(press"PAD2"~="held back")
+   -- The same spell from the action bar, on yourself: not a wrong heal, no countdown
+   clock=clock+5; from=#db.log;
+   ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",UnitName"player","g",SteamyHealz_CastL1.attr.spell); ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SUCCEEDED","player","g",SteamyHealz_CastL1.attr.spell)
+   assert(#db.log==from,db.log[#db.log]); run(1); for _,t in ipairs(ns.display.boxes.up.timers) do assert(not (t.text or ""):find"L1","no countdown: "..tostring(t.text)) end
+   press"PADDUP"; press"PAD2"; from=#db.log; ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",UnitName(right),"g",SteamyHealz_CastB.attr.spell); assert(db.log[from+1]:find("heal meant for up",1,true),"our own button still counts")
    -- Hidden values never reach a comparison
    UnitGUID=function() return secret"g" end; local same=UnitIsUnit; UnitIsUnit=function() return secret(true) end; local n=UnitName; UnitName=function() return secret"x" end
    ev.scr.OnEvent(ev,"GROUP_ROSTER_UPDATE"); ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",secret"x","g",2055)

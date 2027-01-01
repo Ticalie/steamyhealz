@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.4
+
+- A spell cast from the normal action bar no longer counts as a heal to the wrong player, and no longer starts a countdown on the player you picked
+- The log says when the game hides whether a player is dead
+
 ## 0.13.3
 
 - A heal no longer goes to you when the player you picked is dead or can't be healed: the button does nothing until you pick someone else
