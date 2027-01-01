@@ -27,6 +27,9 @@ local function play(class, old)
   local function secret(v) return setmetatable({v=v},P) end
   issecretvalue=function(v) return getmetatable(v)==P end
   local hp={player=1,party1=1,party2=1}; local focus,target=nil,"boss"
+  local unfit={} -- units that are dead
+  SecureCmdOptionParse=function(s) assert(s=="[@focus,help,nodead] 1",s); return focus and not unfit[focus] and "1" or nil end
+  SecureHandlerWrapScript=function(b,script,header,body) assert(not fight and script=="OnClick" and header==SteamyHealz_Hold); b.wrap=body end
   local M={}; M.__index=function(t,k) return M[k] or (k:match("^%u") and k~="CloseButton" and function() return nil end) or nil end
   local function new(kind,name) local f=setmetatable({kind=kind,attr={},scr={},shown=true,name=name},M); frames[#frames+1]=f; if name then _G[name]=f end; return f end
   function M:CreateTexture() return new"tex" end
@@ -67,7 +70,7 @@ local function play(class, old)
    DRUID={[774]={"Rejuvenation","Heals the target for 32 over 12 sec.",25},[8936]={"Regrowth","Heals a friendly target for 93 to 107 and another 98 over 21 sec.",120},[5185]={"Healing Touch","Heals for 40 to 55.",25},[5186]={"Healing Touch","Heals for 195 to 243.",110},[18562]={"Swiftmend","x",90},[2782]={"Remove Curse","x",40},[8946]={"Cure Poison","x",40},[1126]={"Mark of the Wild","x",20}}}
   if OTHER[class] then ids={}; for id,v in pairs(OTHER[class]) do S[id]=v; ids[#ids+1]=id end; table.sort(ids) end
   local mana=900; local buffs={}; UnitPower=function() return fight and secret(mana) or mana end; UnitPowerMax=function() return 1000 end
-  UnitIsConnected=function() return true end; UnitIsVisible=UnitIsConnected; UnitIsDeadOrGhost=function() return false end
+  UnitIsConnected=function() return true end; UnitIsVisible=UnitIsConnected; UnitIsDeadOrGhost=function(u) return unfit[u=='focus' and focus or u] or false end
   C_Spell={GetSpellCooldownDuration=function(i) return secret(i) end,GetSpellInfo=function(i) return {castTime=S[i][2]:find"^Heal[s ].* to " and 2000 or 0} end,GetSpellName=function(i) return S[i] and S[i][1] end,GetSpellDescription=function(i) return S[i][2] end,GetSpellPowerCost=function(i) return {{type=0,cost=S[i][3]}} end}
   -- Range: the heal's own answer when the game gives one, else the group's, secret in a fight
   local reach,near={},{}; C_Spell.IsSpellInRange=function(i,u) assert(S[i]); return reach[u] end
@@ -140,6 +143,7 @@ local function play(class, old)
    SteamyHealz_Hold:Snippet(SteamyHealz_Hold.attr._onclick,down); SteamyHealz_Hold.scr.OnClick(SteamyHealz_Hold,"LeftButton",down) end
   local function press(k) local b=_G[assert(layer[k],k)]; if b.scr.PreClick then b.scr.PreClick(b,"LeftButton",true) end
    if b.attr.type=="focus" then focus=b.attr.unit end; if b.scr.PostClick then b.scr.PostClick(b,"LeftButton",true) end
+   if b.wrap then local fn=assert(loadstring(b.wrap)); setfenv(fn,{self=b,SecureCmdOptionParse=SecureCmdOptionParse}); if fn()==false then return "held back" end end
    if b.attr.type=="spell" then assert(b.attr.spell,"no spell on "..k); ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",UnitName(focus).." Surname","g",b.attr.spell); ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SUCCEEDED","player","g",b.attr.spell) end end
   local function shows(x) for _,f in ipairs(frames) do if f.shown and type(f.text)=="string" and f.text:find(x,1,true) then return true end end end
   if class~="PRIEST" then
@@ -297,6 +301,12 @@ local function play(class, old)
    local text=table.concat(db.log,"\n",from+1)
    for _,want in ipairs{"group changed: someone else on up; picked up","heal meant for up went to right","focus is right","last press B","same player there: no","pick up, focus is up","on up, right"} do assert(text:find(want,1,true),want.." / "..text) end
    assert(not text:find"Tanky" and not text:find"party%d" and not text:find"trailError",text)
+   assert(text:find("the picked player: alive and can be healed",1,true),text)
+   -- A dead player: the press is dropped and logged once, and the next pick heals again
+   focus=up; unfit[up]=true; press"PADDUP"; from=#db.log
+   assert(press"PAD2"=="held back" and press"PAD2"=="held back","no heal for the dead"); assert(#db.log==from+1 and db.log[#db.log]:find("B held back: up, dead",1,true),db.log[#db.log])
+   SteamyHealz_CastB.attr.unit="player"; assert(press"PAD2"~="held back","your own spells still work"); SteamyHealz_CastB.attr.unit="focus"
+   press"PADDRIGHT"; assert(press"PAD2"~="held back"); unfit[up]=nil; press"PADDUP"; assert(press"PAD2"~="held back")
    -- Hidden values never reach a comparison
    UnitGUID=function() return secret"g" end; local same=UnitIsUnit; UnitIsUnit=function() return secret(true) end; local n=UnitName; UnitName=function() return secret"x" end
    ev.scr.OnEvent(ev,"GROUP_ROSTER_UPDATE"); ev.scr.OnEvent(ev,"UNIT_SPELLCAST_SENT","player",secret"x","g",2055)

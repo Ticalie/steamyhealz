@@ -82,6 +82,9 @@ local function problem(key, err)
   end
 end
 
+-- The picked player can be healed: a friend, and alive.
+local CAN_HEAL = "[@focus,help,nodead] 1"
+
 -- The trail: the last picks, presses and casts, kept in memory and written to the
 -- log only when a heal went to someone else. Spots on the display, never names.
 local Trail = { lines = {}, seats = {} }
@@ -119,9 +122,26 @@ function Trail.Picked(slot)
   Trail.pick = { slot = slot, at = GetTime(), guid = Trail.Guid(unitOf[slot]) }
   Trail.Note("pick %s, focus is %s", slot, Trail.Spot("focus"))
 end
+--- Why the picked player can't get a heal: "dead", "can't be healed" or "hidden";
+--- nil when they can.
+function Trail.Unfit()
+  local can = SecureCmdOptionParse(CAN_HEAL)
+  if not readable(can) then return "hidden" end
+  if can then return nil end
+  local dead = UnitIsDeadOrGhost("focus")
+  return readable(dead) and dead and "dead" or "can't be healed"
+end
 function Trail.Pressed(key)
   Trail.press = { key = key, at = GetTime() }
-  Trail.Note("press %s, focus is %s", key, Trail.Spot("focus"))
+  local unfit = buttons["Cast" .. key]:GetAttribute("unit") == "focus" and Trail.Unfit() or nil
+  Trail.Note("press %s, focus is %s%s", key, Trail.Spot("focus"), unfit and ", " .. unfit or "")
+  if not unfit or unfit == "hidden" or not fighting() then return end
+  add("heldBack")
+  -- Once for each pick, however often the button is pressed.
+  if Trail.pick and not Trail.pick.held then
+    Trail.pick.held = true
+    log("%s held back: %s, %s", key, tostring(selected), unfit)
+  end
 end
 --- Whether someone else sits on a spot now than when it was picked.
 function Trail.SamePlayer()
@@ -152,6 +172,7 @@ function Trail.Wrong(target, spellID)
   log("  last press %s %s; picked %s %s, same player there: %s; group moved %s; hold %s, auto %s", press and press.key or "none",
     ago(press and press.at), pick and pick.slot or "none", ago(pick and pick.at), Trail.SamePlayer(), ago(Trail.moved),
     held and "down" or "up", autoOn and "on" or "off")
+  log("  the picked player: %s", Trail.Unfit() or "alive and can be healed")
   for _, line in ipairs(Trail.lines) do log("  %s: %s", ago(line.at), line.text) end
   Trail.lines = {}
 end
@@ -381,6 +402,8 @@ local function buildCurves(slot)
 end
 
 -- Secure buttons ------------------------------------------------------------------
+local holdButton
+
 local function targetGuid()
   local g = UnitGUID("target")
   if not readable(g) then return nil, true end
@@ -397,6 +420,12 @@ local function makeButton(key)
   buttons[key] = b
   return b
 end
+
+-- The game can cast a heal on you when its player is dead. This snippet, run by the
+-- game on each press, a fight included, drops the press instead.
+local HOLD_BACK = string.format([[
+  if self:GetAttribute("unit") == "focus" and not SecureCmdOptionParse("%s") then return false end
+]], CAN_HEAL)
 
 local function makeButtons()
   for _, p in ipairs(PICK) do
@@ -420,6 +449,7 @@ local function makeButtons()
   for key in pairs(KEY) do
     local b = makeButton("Cast" .. key)
     b:SetAttribute("type", "spell")
+    SecureHandlerWrapScript(b, "OnClick", holdButton, HOLD_BACK)
     b:SetScript("PostClick", function(_, _, down)
       if not down then return end
       add((fighting() and "press_" or "calm_") .. key)
@@ -567,7 +597,6 @@ local ON_CLICK = [[
   self:SetAttribute("held", down and 1 or 0)
   self:RunAttribute("apply")
 ]]
-local holdButton
 
 local function inDungeonGroup()
   return select(2, IsInInstance()) == "party" and IsInGroup() and true or false
@@ -1116,6 +1145,10 @@ function ns.Lines()
   elseif #missing == 0 then line(OK .. "4 Heals landed in fights: " .. table.concat(casts, ", "))
   else line(WAIT .. "4 Heals: still to cast in a fight: " .. table.concat(missing, ", ")) end
 
+  if n("heldBack") > 0 then
+    line(INFO .. string.format("Held back: %d presses on a player who was dead or can't be healed", n("heldBack")))
+  end
+
   local hold = holdName()
   if not hold then line(WAIT .. "5 Hold button: none chosen yet")
   elseif C.holdTaken then line(BAD .. "5 Hold button: the game keeps " .. hold .. " for itself, choose another")
@@ -1352,6 +1385,8 @@ local function start()
   makeWindowButton()
   ns.Windows.MakeMinimapIcon()
   trySnippet()
+  log("the game's Self Cast: auto %s, key %s", tostring(C_CVar.GetCVar("autoSelfCast")),
+    tostring(GetModifiedClick and GetModifiedClick("SELFCAST")))
   for name in pairs(events) do
     if name:find("^UNIT_") then f:RegisterUnitEvent(name, "player") else f:RegisterEvent(name) end
   end

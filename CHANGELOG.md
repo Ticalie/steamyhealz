@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.3
+
+- A heal no longer goes to you when the player you picked is dead or can't be healed: the button does nothing until you pick someone else
+- The log says when that happens, and how the game's Self Cast is set
+
 ## 0.13.2
 
 - The log says more when a heal goes to someone else than the player you picked: to which spot, and what led up to it. Still no names
